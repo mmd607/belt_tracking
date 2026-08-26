@@ -1,0 +1,22 @@
+# محیط مجازی و کش پایتون
+venv/
+__pycache__/
+*.pyc
+
+# داده‌ها و مدل‌های حجیم (نباید در گیت‌هاب باشند)
+*.pt
+*.mp4
+*.mov
+*.avi
+logs/
+data/
+training/dataset_ready/
+training/runs/
+
+# فایل‌های موقت/تست
+frame_with_grid.png
+first_frame.png
+
+# فایل‌های سیستم‌عامل
+.DS_Store
+Thumbs.db
