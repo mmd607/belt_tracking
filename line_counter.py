@@ -85,7 +85,9 @@ class LineCounter:
 
         # اولین باری که این قطعه دیده می‌شود: فقط سمت اولیه را ثبت کن.
         if object_id not in self.track_last_stable_side:
-            self.track_last_stable_side[object_id] = side
+            # اگر دقیقاً روی خط ظاهر شده، هنوز سمتی ندارد؛ منتظر بمان.
+            if side != 0:
+                self.track_last_stable_side[object_id] = side
             return False
 
         # روی خط است یا سمتش تغییر نکرده -> نامزدی قبلی را پاک کن و برو.
