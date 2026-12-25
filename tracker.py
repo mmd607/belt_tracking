@@ -100,7 +100,7 @@ class CentroidTracker:
         # حالت ۲: هنوز هیچ قطعه‌ای ردیابی نمی‌شود -> همه را به عنوان جدید ثبت کن.
         if len(self.objects) == 0:
             for i in range(len(input_centroids)):
-                self.register(tuple(input_centroids[i]), rects[i])
+                self.register(self._bbox_to_centroid(rects[i]), rects[i])
         else:
             object_ids = list(self.objects.keys())
             object_centroids = np.array(list(self.objects.values()))
@@ -111,23 +111,18 @@ class CentroidTracker:
                 axis=2,
             )
 
-            # برای هر قطعه‌ی قبلی، نزدیک‌ترین تشخیص جدید را پیدا کن،
-            # سپس سطرها را بر اساس کمترین فاصله مرتب کن تا بهترین جفت‌ها
-            # اول تطبیق داده شوند (الگوریتم حریصانه‌ی ساده و سریع).
-            rows = D.min(axis=1).argsort()
-            cols = D.argmin(axis=1)[rows]
-
+            # همه‌ی جفت‌ها از نزدیک‌ترین به دورترین بررسی می‌شوند؛ اگر نزدیک‌ترین
+            # تشخیص یک قطعه قبلاً گرفته شده باشد، نوبت به تشخیص بعدی آن می‌رسد.
             used_rows, used_cols = set(), set()
-
-            for row, col in zip(rows, cols):
-                if row in used_rows or col in used_cols:
-                    continue
+            for flat in np.argsort(D, axis=None):
+                row, col = (int(v) for v in np.unravel_index(flat, D.shape))
                 if D[row, col] > self.max_distance:
-                    # فاصله خیلی زیاد است؛ این احتمالاً همان قطعه نیست.
+                    break
+                if row in used_rows or col in used_cols:
                     continue
 
                 object_id = object_ids[row]
-                centroid = tuple(input_centroids[col])
+                centroid = self._bbox_to_centroid(rects[col])
                 self.objects[object_id] = centroid
                 self.bboxes[object_id] = rects[col]
                 self.disappeared[object_id] = 0
@@ -139,21 +134,16 @@ class CentroidTracker:
                 used_rows.add(row)
                 used_cols.add(col)
 
-            unused_rows = set(range(D.shape[0])) - used_rows
-            unused_cols = set(range(D.shape[1])) - used_cols
+            # قطعاتی که در این فریم دیده نشدند (احتمال انسداد موقت)
+            for row in set(range(D.shape[0])) - used_rows:
+                object_id = object_ids[row]
+                self.disappeared[object_id] += 1
+                if self.disappeared[object_id] > self.max_disappeared:
+                    self.deregister(object_id)
 
-            if D.shape[0] >= D.shape[1]:
-                # تعداد قطعات قبلی >= تشخیص‌های جدید -> برخی قطعات قدیمی
-                # موقتاً دیده نشدند (احتمال انسداد موقت).
-                for row in unused_rows:
-                    object_id = object_ids[row]
-                    self.disappeared[object_id] += 1
-                    if self.disappeared[object_id] > self.max_disappeared:
-                        self.deregister(object_id)
-            else:
-                # تشخیص‌های جدیدی داریم که به هیچ قطعه‌ی قبلی وصل نشدند
-                # -> قطعات تازه‌واردِ نوار نقاله.
-                for col in unused_cols:
-                    self.register(tuple(input_centroids[col]), rects[col])
+            # تشخیص‌هایی که به هیچ قطعه‌ای وصل نشدند -> قطعات تازه‌وارد.
+            # هر دو حالت ممکن است در یک فریم رخ دهند.
+            for col in sorted(set(range(D.shape[1])) - used_cols):
+                self.register(self._bbox_to_centroid(rects[col]), rects[col])
 
         return self.objects
