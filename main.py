@@ -32,6 +32,7 @@ from line_counter import LineCounter
 from defect_analyzer import DefectAnalyzer
 from data_logger import DataLogger
 from mqtt_publisher import MQTTPublisher
+from overlay import draw_overlay
 
 
 def parse_args():
@@ -105,56 +106,6 @@ def match_detection_to_bbox(detections, target_bbox):
             best_match = det
 
     return best_match
-
-
-def draw_overlay(frame, tracker, line_counter, defect_analyzer, active_ids):
-    """رسم باکس‌ها، ID، مسیر حرکت، خط شمارش و آمار روی فریم."""
-    # رسم خط شمارش
-    cv2.line(frame, config.COUNTING_LINE_POINT_1, config.COUNTING_LINE_POINT_2, (0, 255, 255), 2)
-
-    for object_id in active_ids:
-        bbox = tracker.bboxes[object_id]
-        centroid = tracker.objects[object_id]
-        x1, y1, x2, y2 = bbox
-
-        status = defect_analyzer.get_final_status(object_id)
-        color = (0, 0, 255) if status == "NG" else (0, 200, 0)
-
-        cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
-        cv2.circle(frame, centroid, 4, color, -1)
-        cv2.putText(
-            frame,
-            f"ID {object_id} | {status}",
-            (x1, max(0, y1 - 8)),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            color,
-            2,
-        )
-
-        if config.DRAW_TRACK_TRAILS:
-            trail = tracker.trails.get(object_id, [])
-            for i in range(1, len(trail)):
-                cv2.line(frame, trail[i - 1], trail[i], color, 1)
-
-    # پنل آمار
-    stats_text = [
-        f"مجموع: {line_counter.count_total}",
-        f"سالم (OK): {line_counter.count_ok}",
-        f"معیوب (NG): {line_counter.count_ng}",
-    ]
-    for i, text in enumerate(stats_text):
-        cv2.putText(
-            frame,
-            text,
-            (15, 30 + i * 28),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.8,
-            (255, 255, 255),
-            2,
-        )
-
-    return frame
 
 
 def main():
@@ -233,6 +184,11 @@ def main():
             for object_id, centroid in list(active_objects.items()):
                 # ثبت زمان ورود در اولین باری که این ID دیده می‌شود.
                 data_logger.mark_entry(object_id)
+
+                # در زمان انسداد، نزدیک‌ترین تشخیص متعلق به قطعه‌ی دیگری است؛
+                # پس نه رأی سالم/معیوب ثبت می‌شود و نه عبور از خط.
+                if tracker.disappeared[object_id] > 0:
+                    continue
 
                 bbox = tracker.bboxes[object_id]
                 matched_det = match_detection_to_bbox(detections, bbox)
