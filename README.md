@@ -1,187 +1,64 @@
-<<<<<<< HEAD
-# Belt Tracking — سیستم بینایی ماشین برای نوار نقاله صنعتی
+<p align="center"><img src="docs/banner.svg" width="100%" alt="Belt Tracking: every part on the conveyor, counted once"></p>
 
-## ساختار پروژه
+# Belt Tracking
 
-```
-belt_tracking/
-├── config.py            # همه‌ی پارامترهای قابل تنظیم (اینجا را اول ببینید)
-├── tracker.py            # ردیاب مرکز-محور با تحمل انسداد موقت
-├── line_counter.py       # شمارش عبور از خط با ضد-لرزش (debounce)
-├── defect_analyzer.py    # تفکیک قطعات سالم/معیوب با رأی‌گیری چند فریمی
-├── data_logger.py        # ذخیره‌سازی CSV و خلاصه‌ی نهایی
-├── mqtt_publisher.py     # ارسال اختیاری آمار به MQTT
-├── main.py                # فایل اصلی اجرا
-├── training/              # آماده‌سازی دیتاست، آموزش مدل، پیدا کردن خط شمارش
-├── requirements.txt
-└── logs/                  # خروجی‌ها اینجا ذخیره می‌شوند
-```
+[![tests](https://github.com/mmd607/belt_tracking/actions/workflows/tests.yml/badge.svg)](https://github.com/mmd607/belt_tracking/actions/workflows/tests.yml)
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?logo=opencv&logoColor=white)
+![YOLO](https://img.shields.io/badge/detector-Ultralytics%20YOLO-111F68)
 
-> **نکته برای کسانی که این ریپو را از گیت‌هاب clone می‌کنند:** پوشه‌های
-> `data/` (ویدیوها) و `training/runs/` (وزن مدل آموزش‌دیده) و `logs/`
-> عمداً در `.gitignore` قرار گرفته‌اند چون حجیم و شخصی هستند و نباید در
-> گیت‌هاب باشند. بعد از clone کردن، باید:
-> 1. ویدیوی خودتان را در مسیری که در `VIDEO_SOURCE` در `config.py` مشخص
->    کرده‌اید قرار دهید (پیش‌فرض: `data/videos/v1.mov`)
-> 2. یا مدل آموزش‌دیده‌ی خودتان را طبق راهنمای بخش «آموزش مدل اختصاصی»
->    در همین فایل بسازید و مسیرش را در `MODEL_PATH` قرار دهید
-> 3. همیشه دستورات را از پوشه‌ی ریشه‌ی پروژه (`belt_tracking/`) اجرا
->    کنید، چون مسیرهای پیش‌فرض در `config.py` نسبی هستند.
+[Results](#what-was-measured) · [How it works](#how-it-works) · [Run it](#run-it) · [Limits](#limits) · [فارسی](README.fa.md)
 
-## مرحله ۱: آماده‌سازی محیط
+Counts parts on a conveyor belt from video and separates good from defective ones. A YOLO model finds the parts; this
+project keeps one identity per part, counts it once when it crosses a line, and decides good or defective by a vote over
+all frames.
 
-```bash
-# ساخت محیط مجازی (توصیه‌شده)
-python3 -m venv venv
-source venv/bin/activate        # ویندوز: venv\Scripts\activate
+![demo](docs/demo.gif)
 
-# نصب وابستگی‌ها
-pip install -r requirements.txt
-```
+*Synthetic belt with simulated detections. The orange arm hides the parts, and they keep their number.*
 
-اگر GPU دارید و می‌خواهید از CUDA استفاده کنید، PyTorch متناسب با نسخه‌ی
-درایور خود را طبق راهنمای رسمی pytorch.org نصب کنید.
+## What was measured
 
-## مرحله ۲: تهیه‌ی مدل YOLO
+`demo_synthetic.py` moves parts along a drawn belt, so the true count is known. Boxes jitter, some detections are missing,
+a covered zone hides every part, and one class label in ten is wrong. 20 runs per row, about 1,130 parts:
 
-دو گزینه دارید:
+| detections missing | counted / true, first version | counted / true, now | runs with the exact count |
+|---|---|---|---|
+| 10% | 1092 / 1137 | **1137 / 1137** | 2 → **20** of 20 |
+| 30% | 1061 / 1130 | **1130 / 1130** | 1 → **20** of 20 |
+| 50% | 949 / 1124 | **1122 / 1124** | 0 → **18** of 20 |
 
-1. **مدل عمومی آماده (برای تست سریع):** به صورت پیش‌فرض `yolov8n.pt` در
-   `config.py` تنظیم شده و اولین بار که اجرا کنید به‌طور خودکار دانلود
-   می‌شود. این مدل قطعات صنعتی خاص شما را نمی‌شناسد، فقط برای تست ساختار
-   کد مناسب است.
-2. **مدل اختصاصی آموزش‌دیده (برای استفاده‌ی واقعی):** باید مدل YOLO خود
-   را روی تصاویر قطعات خط تولیدتان (با کلاس‌هایی مثل `part_ok`,
-   `part_defect` یا نام قطعه + وضعیت) آموزش دهید. سپس مسیر فایل `.pt`
-   حاصل را در `config.py` در متغیر `MODEL_PATH` قرار دهید.
+The first version lost parts: a new part was ignored if another one disappeared in the same frame, a hidden part did not
+age while new ones arrived, and a part first seen exactly on the line was counted even when it moved back. Each case now
+has a test.
 
-## مرحله ۳: تنظیم پارامترها در `config.py`
+**The detector itself has not been measured here.** No trained weights or factory footage are in this repository.
 
-مهم‌ترین موارد برای شروع:
+## How it works
 
-| متغیر | توضیح |
+| file | what it does |
 |---|---|
-| `VIDEO_SOURCE` | مسیر فایل ویدیو یا اندیس دوربین (مثلاً `0`) |
-| `MODEL_PATH` | مسیر وزن مدل YOLO |
-| `COUNTING_LINE_POINT_1/2` | مختصات دو سر خط شمارش — باید متناسب با تصویر واقعی شما تنظیم شود |
-| `LINE_DEBOUNCE_FRAMES` | هرچه نوار نقاله لرزش بیشتری دارد، این عدد را بزرگ‌تر کنید |
-| `DEFECT_CLASS_NAMES` | اگر مدل شما کلاس معیوب دارد، نام آن کلاس‌ها را اینجا بنویسید |
-| `DEVICE` | `"cuda:0"` برای GPU یا `"cpu"` |
+| `tracker.py` | matches detections to known parts by distance, nearest pairs first; keeps hidden parts for 25 frames |
+| `line_counter.py` | counts a crossing after 4 frames on the new side, once per part |
+| `defect_analyzer.py` | majority vote over the class labels, or a simple edge-density rule |
+| `data_logger.py`, `mqtt_publisher.py` | CSV log, summary, optional MQTT messages |
+| `overlay.py`, `main.py` | drawing and the video loop |
+| `training/` | dataset split, YOLO training, a helper to place the counting line |
 
-### چطور مختصات خط شمارش را پیدا کنم؟
-
-ساده‌ترین روش: یک فریم نمونه از ویدیوی خودتان را باز کنید (مثلاً با
-Paint، GIMP یا حتی matplotlib) و مختصات پیکسلی نقطه‌ی شروع و پایان خطی
-که می‌خواهید عبور از آن شمارش شود را یادداشت کنید. این دو نقطه را در
-`COUNTING_LINE_POINT_1` و `COUNTING_LINE_POINT_2` قرار دهید.
-
-اگر می‌خواهید سریع مختصات را با ماوس روی فریم اول ویدیو پیدا کنید:
-
-```python
-import cv2
-cap = cv2.VideoCapture("sample_video.mp4")
-ret, frame = cap.read()
-cv2.imwrite("first_frame.png", frame)
-```
-سپس تصویر `first_frame.png` را باز کرده و مختصات دو نقطه‌ی روی خط را
-با نشانگر ماوس (که مختصات پیکسل را نشان می‌دهد) بردارید.
-
-## مرحله ۴: اجرا
+## Run it
 
 ```bash
-python main.py
-# یا برای مشخص کردن ویدیوی دیگر بدون تغییر config.py:
-python main.py --source path/to/other_video.mp4
-# اجرا بدون پنجره‌ی نمایش زنده (مثلاً روی سرور بدون صفحه‌نمایش):
-python main.py --no-display
+pip install -r requirements.txt pytest
+pytest -q                                  # no video or model needed
+python demo_synthetic.py --video demo.mp4  # the table above, first row, and a video
+python main.py --source belt.mp4           # your video; set MODEL_PATH and the line in config.py first
 ```
 
-هنگام اجرا، کلید `q` را در پنجره‌ی نمایش فشار دهید تا پردازش متوقف شود.
+For a first try without your own weights, set `MODEL_PATH = "yolov8n.pt"` and `CLASSES_FILTER = None`. That model does not
+know industrial parts. Training on your own images is described in [the Persian guide](README.fa.md), step by step.
 
-## مرحله ۵: بررسی خروجی‌ها
+## Limits
 
-بعد از اجرا در پوشه‌ی `logs/` این فایل‌ها ساخته می‌شوند:
-
-* `belt_tracking_log.csv` — ردیف به ازای هر قطعه‌ی شمارش‌شده، شامل ID،
-  نام کلاس، وضعیت (OK/NG)، زمان ورود، زمان خروج و مدت‌زمان حضور روی نوار.
-* `summary.txt` — خلاصه‌ی کلی (تعداد کل، سالم، معیوب، نرخ معیوبی).
-* `output_annotated.mp4` — ویدیوی خروجی با باکس‌ها، ID و خط شمارش رسم‌شده
-  (اگر `SAVE_OUTPUT_VIDEO = True` باشد).
-
-## آموزش مدل اختصاصی روی دیتاست خودتان (`training/`)
-
-اگر دیتاست لیبل‌خورده‌ی خودتان را دارید (فرمت YOLO: پوشه‌ی `images/`،
-پوشه‌ی `labels/` و فایل `classes.txt` — دقیقاً همان چیزی که از
-Roboflow یا Label Studio صادر می‌شود)، پوشه‌ی `training/` همین الان
-آماده‌ی استفاده است.
-
-### مرحله الف: تقسیم داده به train/val
-
-```bash
-cd training
-python prepare_dataset.py --source /path/to/raw_data --output /path/to/dataset_ready --val-ratio 0.15
-```
-
-این دستور به‌طور خودکار:
-- تصاویر را با لیبل‌های هم‌نامشان تطبیق می‌دهد
-- ۸۵٪ را برای آموزش و ۱۵٪ را برای ارزیابی جدا می‌کند (قابل تغییر با `--val-ratio`)
-- یک فایل `data.yaml` با لیست کلاس‌ها می‌سازد
-
-### مرحله ب: اجرای آموزش
-
-```bash
-python train.py --data /path/to/dataset_ready/data.yaml --epochs 100 --device cuda:0
-```
-
-اگر GPU ندارید: `--device cpu` (کند‌تر است، برای دیتاست‌های بزرگ توصیه نمی‌شود).
-اگر با خطای کمبود حافظه (Out of Memory) مواجه شدید: `--batch 8` یا `--batch 4`.
-
-بعد از اتمام، بهترین وزن در مسیر زیر ذخیره می‌شود:
-```
-runs/detect/train/weights/best.pt
-```
-
-این مسیر را در `MODEL_PATH` فایل `config.py` (پروژه‌ی اصلی، نه پوشه‌ی training) قرار دهید تا `main.py` از مدل اختصاصی شما استفاده کند.
-
-### نکته‌ی مهم درباره‌ی تشخیص قطعات معیوب
-
-اگر دیتاست شما (مثل نمونه‌های عمومی Roboflow) فقط کلاس‌های اشیای صحنه
-را دارد و کلاس مجزایی برای «معیوب» و «سالم» ندارد، دو راه دارید:
-
-1. **لیبل‌زنی مجدد:** در Roboflow/Label Studio دو کلاس جدید مثل
-   `part_ok` و `part_defect` بسازید و تصاویر را دوباره لیبل بزنید، سپس
-   نام همان کلاس‌ها را در `DEFECT_CLASS_NAMES` در `config.py` بگذارید.
-2. **استفاده از حالت Heuristic:** فعلاً `USE_HEURISTIC_DEFECT_CHECK = True`
-   کنید تا سیستم از تحلیل ساده‌ی تصویری (چگالی لبه) استفاده کند، تا
-   زمانی که دیتای کافی برای لیبل‌زنی معیوب/سالم جمع‌آوری شود.
-
-## نکات مهم برای استقرار واقعی صنعتی
-
-1. **دقت مدل مهم‌تر از هرچیز است.** الگوریتم شمارش و ردیابی هرچقدر هم
-   قوی باشد، اگر مدل YOLO قطعه را در برخی فریم‌ها اصلاً تشخیص ندهد یا
-   کلاس اشتباه بدهد، خروجی نهایی خطا خواهد داشت. حتماً مدل را روی داده‌ی
-   واقعی خط تولید خودتان fine-tune کنید.
-2. **`LINE_DEBOUNCE_FRAMES` و `TRACKER_MAX_DISAPPEARED` را با ویدیوی
-   واقعی خودتان کالیبره کنید.** این دو مقدار مستقیماً روی مقاومت سیستم
-   در برابر لرزش و انسداد موقت اثر می‌گذارند؛ عدد خیلی کوچک باعث شمارش
-   اشتباه و عدد خیلی بزرگ باعث تاخیر در شمارش می‌شود.
-3. **تابع `classify_heuristic` در `defect_analyzer.py` فقط یک نمونه‌ی
-   پایه است.** برای دقت واقعی صنعتی، این تابع باید متناسب با ظاهر واقعی
-   قطعات شما (رنگ، بافت، ابعاد، الگوی نقص) بازنویسی شود یا با یک مدل
-   طبقه‌بندی مجزا جایگزین شود.
-4. **MQTT اختیاری است** و فقط وقتی `ENABLE_MQTT = True` باشد فعال
-   می‌شود. اگر بروکر MQTT در دسترس نباشد، برنامه بدون توقف به کار خود
-   ادامه می‌دهد.
-
-## عیب‌یابی سریع
-
-| مشکل | راه‌حل احتمالی |
-|---|---|
-| `RuntimeError: امکان باز کردن منبع ویدیو وجود ندارد` | مسیر فایل یا اندیس دوربین در `config.py` را بررسی کنید |
-| شمارش خیلی کمتر/بیشتر از واقعیت است | `LINE_DEBOUNCE_FRAMES`، `TRACKER_MAX_DISTANCE` و موقعیت خط را تنظیم کنید |
-| اجرا خیلی کند است | `IMG_SIZE` را کاهش دهید، از مدل کوچک‌تر (`yolov8n`) استفاده کنید یا `DEVICE = "cuda:0"` را فعال کنید |
-| پیام خطای CUDA | اگر GPU ندارید، `DEVICE = "cpu"` را در `config.py` تنظیم کنید |
-=======
-# belt_tracking
-belt_tracking
->>>>>>> b0cf923f037be8ae3fafb1acea21a0466c9ba119
+- Parts that touch, or that move further than `TRACKER_MAX_DISTANCE` (90 px) between frames, can swap identities.
+- The edge-density rule is a placeholder. Real inspection needs labelled defects.
+- Ultralytics YOLO is licensed under AGPL-3.0. Check this before commercial use.
